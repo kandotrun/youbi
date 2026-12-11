@@ -1,5 +1,8 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import app from "../src/index.js";
+import { SKILL_MD } from "../src/skill.js";
 
 describe("REST API endpoints", () => {
   it("sets open CORS headers and handles OPTIONS preflight", async () => {
@@ -18,6 +21,11 @@ describe("REST API endpoints", () => {
     expect(html).toContain("youbi.2-38.com");
     expect(html).toContain("orca bot tools add https://youbi.2-38.com/mcp");
     expect(html).toContain("claude mcp add");
+    expect(html).toContain("SEP-2640");
+    expect(html).toContain("npx skills add kandotrun/youbi");
+    expect(html).toContain("/skill.md");
+    expect(html).toContain("/.well-known/mcp.json");
+    expect(html).toContain("agent-install-prompt");
 
     const jsonRes = await app.request("/", {
       headers: { Accept: "application/json" },
@@ -36,6 +44,58 @@ describe("REST API endpoints", () => {
     const res = await app.request("/health");
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ ok: true, service: "youbi.2-38.com" });
+  });
+
+  it("GET /skill.md and GET /SKILL.md serve exact SKILL.md bytes with markdown headers", async () => {
+    const diskPath = resolve(process.cwd(), "skills/youbi-mcp/SKILL.md");
+    const diskUtf8 = readFileSync(diskPath, "utf8");
+    const diskBuf = readFileSync(diskPath);
+
+    expect(SKILL_MD).toBe(diskUtf8);
+    expect(Buffer.from(SKILL_MD, "utf8").equals(diskBuf)).toBe(true);
+
+    for (const path of ["/skill.md", "/SKILL.md"]) {
+      const res = await app.request(path);
+      expect(res.status).toBe(200);
+      expect(res.headers.get("Content-Type")).toBe("text/markdown; charset=utf-8");
+      expect(res.headers.get("Cache-Control")).toBe("public, max-age=3600, s-maxage=86400");
+      const rawBuf = Buffer.from(await res.arrayBuffer());
+      expect(rawBuf.equals(diskBuf)).toBe(true);
+    }
+  });
+
+  it("GET /.well-known/mcp.json returns MCP & Skills discovery metadata", async () => {
+    const res = await app.request("/.well-known/mcp.json");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Content-Type")).toContain("application/json");
+    expect(res.headers.get("Cache-Control")).toBe("public, max-age=3600, s-maxage=86400");
+    const body = await res.json();
+    expect(body).toEqual({
+      name: "youbi-mcp",
+      description:
+        "Japanese weekday, Japanese era (和暦), calendar, reverse weekday lookup, and weekday verification API & read-only Streamable HTTP MCP server.",
+      endpoint: "https://youbi.2-38.com/mcp",
+      transport: "streamable-http",
+      auth: "none",
+      readOnly: true,
+      extensions: ["io.modelcontextprotocol/skills"],
+      skills: [
+        {
+          name: "youbi-mcp",
+          uri: "skill://youbi-mcp/SKILL.md",
+          url: "https://youbi.2-38.com/skill.md",
+        },
+      ],
+      repository: "https://github.com/kandotrun/youbi",
+      tools: [
+        "get_now_jst",
+        "get_day_info",
+        "verify_weekdays",
+        "get_month_calendar",
+        "get_date_range",
+        "find_weekday",
+      ],
+    });
   });
 
   it("GET /v1/now returns JST & UTC timestamp with no-store cache", async () => {

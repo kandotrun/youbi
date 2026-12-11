@@ -209,11 +209,32 @@ export function renderDocsHtml(now: NowJstInfo): string {
 
     <section>
       <h2>MCP サーバー接続設定</h2>
-      <p>エンドポイント: <code>https://youbi.2-38.com/mcp</code>（認証不要・ステートレス・読み取り専用）</p>
+      <p>エンドポイント: <code>https://youbi.2-38.com/mcp</code>（認証不要・ステートレス・読み取り専用・<code>SEP-2640</code> Skills over MCP 対応）</p>
       ${codeBlock("mcp-claude", "Claude Code", "claude mcp add --transport http youbi https://youbi.2-38.com/mcp")}
       ${codeBlock("mcp-codex", "Codex CLI", "codex mcp add youbi --url https://youbi.2-38.com/mcp")}
       ${codeBlock("mcp-gemini", "Gemini CLI", "gemini mcp add --transport http youbi https://youbi.2-38.com/mcp")}
       ${codeBlock("mcp-orca", "Orca", "orca bot tools add https://youbi.2-38.com/mcp")}
+    </section>
+
+    <section>
+      <h2>Skills over MCP (SEP-2640) &amp; スキル導入</h2>
+      <p>
+        本サーバーは公式 <strong>Skills over MCP (<code>SEP-2640</code> / <code>io.modelcontextprotocol/skills</code>)</strong> に対応しており、<code>skills/list</code>・<code>skills/get</code>・<code>resources/list</code>・<code>resources/read</code> 経由で <code>skill://youbi-mcp/SKILL.md</code> を直接配信します。
+      </p>
+      <p>
+        HTTP からも <a href="/skill.md"><code>GET /skill.md</code></a>・<a href="/.well-known/mcp.json"><code>GET /.well-known/mcp.json</code></a> で取得できます。
+      </p>
+      ${codeBlock("skill-cli", "Skills CLI でインストール", "npx skills add kandotrun/youbi")}
+      ${codeBlock(
+        "agent-install-prompt",
+        "AI エージェント用インストールプロンプト（そのまま貼り付け）",
+        `日本の日付・曜日・和暦のハルシネーションを防ぐため、youbi MCP サーバーとスキルを環境にセットアップしてください。
+- MCP URL (Streamable HTTP・認証不要・読み取り専用・SEP-2640 対応): https://youbi.2-38.com/mcp
+- Skill Markdown: https://youbi.2-38.com/skill.md
+- MCP Discovery JSON: https://youbi.2-38.com/.well-known/mcp.json
+- Skills CLI: npx skills add kandotrun/youbi
+導入後、日付と曜日を含む文章を出力する前は必ず verify_weekdays または get_day_info で検算してください。`,
+      )}
     </section>
 
     <section>
@@ -252,7 +273,9 @@ export function renderDocsHtml(now: NowJstInfo): string {
           <tr><td><span class="method">GET</span><code>/v1/range?from=...&amp;to=...</code></td><td>期間内の全日付と曜日（最大366日）</td></tr>
           <tr><td><span class="method">GET</span><code>/v1/find</code></td><td>曜日逆引き（<code>from</code>+<code>direction</code> または <code>year</code>+<code>month</code>+<code>nth</code>）</td></tr>
           <tr><td><span class="method">GET</span><span class="method">POST</span><code>/v1/verify</code></td><td>日付＋曜日リストや自由文の曜日ミス検算</td></tr>
-          <tr><td><span class="method">POST</span><code>/mcp</code></td><td>Streamable HTTP MCP（JSON-RPC 2.0）</td></tr>
+          <tr><td><span class="method">POST</span><code>/mcp</code></td><td>Streamable HTTP MCP（JSON-RPC 2.0・SEP-2640 <code>io.modelcontextprotocol/skills</code> 対応）</td></tr>
+          <tr><td><span class="method">GET</span><code>/skill.md</code></td><td>エージェント用 <code>SKILL.md</code>（<code>/SKILL.md</code> エイリアスあり）</td></tr>
+          <tr><td><span class="method">GET</span><code>/.well-known/mcp.json</code></td><td>MCP・スキルディスカバリ JSON</td></tr>
           <tr><td><span class="method">GET</span><code>/health</code></td><td>ヘルスチェック</td></tr>
         </tbody>
       </table>

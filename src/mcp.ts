@@ -13,6 +13,18 @@ import {
   type MonthCalendar,
   type VerifyItemInput,
 } from "./calendar.js";
+import {
+  getSkillEntry,
+  SKILL_CACHE_SCOPE,
+  SKILL_DESCRIPTION,
+  SKILL_MD,
+  SKILL_MIME_TYPE,
+  SKILL_NAME,
+  SKILL_TTL_MS,
+  SKILL_URI,
+} from "./skill.js";
+
+export const SKILLS_EXTENSION_ID = "io.modelcontextprotocol/skills";
 
 export const SUPPORTED_PROTOCOL_VERSIONS = [
   "2024-11-05",
@@ -27,8 +39,16 @@ const SERVER_INFO = {
   version: "1.0.0",
 };
 
+const SERVER_CAPABILITIES = {
+  tools: {},
+  resources: {},
+  extensions: {
+    [SKILLS_EXTENSION_ID]: {},
+  },
+};
+
 const SERVER_INSTRUCTIONS =
-  "Read-only Japanese weekday, era (和暦), calendar, reverse lookup, and weekday verification tools. Verify dates/weekdays before outputting them.";
+  "Read skill://youbi-mcp/SKILL.md for usage; call verify_weekdays before sending text with dates and weekdays.";
 
 interface JsonRpcRequest {
   jsonrpc: "2.0";
@@ -489,9 +509,9 @@ function executeTool(name: string, args: Record<string, unknown>) {
   }
 }
 
-function handleJsonRpcMessage(
+async function handleJsonRpcMessage(
   msg: unknown,
-): { response: JsonRpcResponse | null; protocolVersion?: string } {
+): Promise<{ response: JsonRpcResponse | null; protocolVersion?: string }> {
   if (!msg || typeof msg !== "object" || Array.isArray(msg)) {
     return { response: makeError(null, -32600, "Invalid Request: expected a JSON-RPC 2.0 object.") };
   }
@@ -526,13 +546,25 @@ function handleJsonRpcMessage(
           id,
           result: {
             protocolVersion,
-            capabilities: {
-              tools: {
-                listChanged: false,
-              },
-            },
+            capabilities: SERVER_CAPABILITIES,
             serverInfo: SERVER_INFO,
             instructions: SERVER_INSTRUCTIONS,
+          },
+        },
+      };
+    }
+
+    case "server/discover": {
+      return {
+        response: {
+          jsonrpc: "2.0",
+          id,
+          result: {
+            supportedVersions: [...SUPPORTED_PROTOCOL_VERSIONS],
+            capabilities: SERVER_CAPABILITIES,
+            instructions: SERVER_INSTRUCTIONS,
+            ttlMs: SKILL_TTL_MS,
+            cacheScope: SKILL_CACHE_SCOPE,
           },
         },
       };
@@ -544,6 +576,101 @@ function handleJsonRpcMessage(
           jsonrpc: "2.0",
           id,
           result: {},
+        },
+      };
+    }
+
+    case "skills/list": {
+      const skill = await getSkillEntry();
+      return {
+        response: {
+          jsonrpc: "2.0",
+          id,
+          result: {
+            resultType: "complete",
+            skills: [skill],
+            ttlMs: SKILL_TTL_MS,
+            cacheScope: SKILL_CACHE_SCOPE,
+          },
+        },
+      };
+    }
+
+    case "skills/get": {
+      const uri = params.uri;
+      if (typeof uri !== "string" || uri.trim() === "") {
+        return {
+          response: makeError(id, -32602, 'Invalid params: "uri" must be a non-empty string.'),
+        };
+      }
+      if (uri !== SKILL_URI) {
+        return {
+          response: makeError(id, -32002, `Skill not found: "${uri}".`, { uri }),
+        };
+      }
+      const skill = await getSkillEntry();
+      return {
+        response: {
+          jsonrpc: "2.0",
+          id,
+          result: {
+            resultType: "complete",
+            skill,
+            ttlMs: SKILL_TTL_MS,
+            cacheScope: SKILL_CACHE_SCOPE,
+          },
+        },
+      };
+    }
+
+    case "resources/list": {
+      return {
+        response: {
+          jsonrpc: "2.0",
+          id,
+          result: {
+            resources: [
+              {
+                uri: SKILL_URI,
+                name: SKILL_NAME,
+                description: SKILL_DESCRIPTION,
+                mimeType: SKILL_MIME_TYPE,
+              },
+            ],
+            ttlMs: SKILL_TTL_MS,
+            cacheScope: SKILL_CACHE_SCOPE,
+          },
+        },
+      };
+    }
+
+    case "resources/read": {
+      const uri = params.uri;
+      if (typeof uri !== "string" || uri.trim() === "") {
+        return {
+          response: makeError(id, -32602, 'Invalid params: "uri" must be a non-empty string.'),
+        };
+      }
+      if (uri !== SKILL_URI) {
+        return {
+          response: makeError(id, -32002, `Resource not found: "${uri}".`, { uri }),
+        };
+      }
+      return {
+        response: {
+          jsonrpc: "2.0",
+          id,
+          result: {
+            contents: [
+              {
+                uri: SKILL_URI,
+                mimeType: SKILL_MIME_TYPE,
+                text: SKILL_MD,
+              },
+            ],
+            ttlMs: SKILL_TTL_MS,
+            cacheScope: SKILL_CACHE_SCOPE,
+          },
         },
       };
     }
@@ -637,7 +764,7 @@ export function createMcpApp(): Hono {
       }
       const responses: JsonRpcResponse[] = [];
       for (const item of body) {
-        const outcome = handleJsonRpcMessage(item);
+        const outcome = await handleJsonRpcMessage(item);
         if (outcome.protocolVersion) {
           c.header("MCP-Protocol-Version", outcome.protocolVersion);
         }
@@ -651,7 +778,7 @@ export function createMcpApp(): Hono {
       return c.json(responses, 200);
     }
 
-    const outcome = handleJsonRpcMessage(body);
+    const outcome = await handleJsonRpcMessage(body);
     if (outcome.protocolVersion) {
       c.header("MCP-Protocol-Version", outcome.protocolVersion);
     }

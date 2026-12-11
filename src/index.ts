@@ -11,10 +11,15 @@ import {
   type VerifyItemInput,
 } from "./calendar.js";
 import { renderDocsHtml } from "./docs.js";
-import { createMcpApp, MCP_TOOLS } from "./mcp.js";
+import { createMcpApp, MCP_TOOLS, SKILLS_EXTENSION_ID } from "./mcp.js";
+import { SKILL_MD, SKILL_NAME, SKILL_URI } from "./skill.js";
 
 const IMMUTABLE_CACHE_CONTROL = "public, max-age=86400, s-maxage=86400";
+const SKILL_CACHE_CONTROL = "public, max-age=3600, s-maxage=86400";
 const NO_STORE_CACHE_CONTROL = "no-store";
+
+const SERVICE_DESCRIPTION =
+  "Japanese weekday, Japanese era (和暦), calendar, reverse weekday lookup, and weekday verification API & read-only Streamable HTTP MCP server.";
 
 function parseStrictIntParam(raw: string | undefined, name: string): number {
   if (raw === undefined || !/^-?\d+$/.test(raw.trim())) {
@@ -61,17 +66,27 @@ export function createApp(): Hono {
       return c.json({
         service: "youbi.2-38.com",
         name: "youbi",
-        description:
-          "Japanese weekday, Japanese era (和暦), calendar, reverse weekday lookup, and weekday verification API & read-only Streamable HTTP MCP server.",
+        description: SERVICE_DESCRIPTION,
         baseUrl: "https://youbi.2-38.com",
         mcp: {
           endpoint: "https://youbi.2-38.com/mcp",
           transport: "streamable-http",
+          auth: "none",
           readOnly: true,
+          extensions: [SKILLS_EXTENSION_ID],
+          skills: [
+            {
+              name: SKILL_NAME,
+              uri: SKILL_URI,
+              url: "https://youbi.2-38.com/skill.md",
+            },
+          ],
           tools: MCP_TOOLS.map((t) => t.name),
         },
         endpoints: [
           { method: "GET", path: "/health", description: "Health check" },
+          { method: "GET", path: "/skill.md", description: "Agent skill definition (Markdown)" },
+          { method: "GET", path: "/.well-known/mcp.json", description: "MCP & Skills discovery metadata" },
           { method: "GET", path: "/v1/now", description: "Current JST & UTC time with today's day info" },
           { method: "GET", path: "/v1/day", query: ["date?"], description: "Day info & Japanese era (defaults to today JST)" },
           { method: "GET", path: "/v1/calendar/:year/:month", query: ["format?"], description: "Month calendar JSON or plain text grid (?format=text)" },
@@ -79,7 +94,7 @@ export function createApp(): Hono {
           { method: "GET", path: "/v1/find", query: ["weekday", "from?", "direction?", "includeFrom?", "year?", "month?", "nth?"], description: "Reverse weekday lookup (next/prev, nth/last, or all in month)" },
           { method: "GET", path: "/v1/verify", query: ["text?", "items?", "defaultYear?"], description: "Verify date+weekday items or scan free text" },
           { method: "POST", path: "/v1/verify", body: "{ items?, text?, defaultYear? }", description: "Batch or free-text weekday verification" },
-          { method: "POST", path: "/mcp", description: "Read-only Streamable HTTP MCP JSON-RPC 2.0 endpoint" },
+          { method: "POST", path: "/mcp", description: "Read-only Streamable HTTP MCP JSON-RPC 2.0 endpoint (with SEP-2640 Skills over MCP)" },
         ],
       });
     }
@@ -91,6 +106,40 @@ export function createApp(): Hono {
   app.get("/health", (c) => {
     c.header("Cache-Control", NO_STORE_CACHE_CONTROL);
     return c.json({ ok: true, service: "youbi.2-38.com" });
+  });
+
+  const serveSkillMarkdown = (c: {
+    body: (data: string, status: 200, headers: Record<string, string>) => Response;
+  }) => {
+    return c.body(SKILL_MD, 200, {
+      "Content-Type": "text/markdown; charset=utf-8",
+      "Cache-Control": SKILL_CACHE_CONTROL,
+    });
+  };
+
+  app.get("/skill.md", serveSkillMarkdown);
+  app.get("/SKILL.md", serveSkillMarkdown);
+
+  app.get("/.well-known/mcp.json", (c) => {
+    c.header("Cache-Control", SKILL_CACHE_CONTROL);
+    return c.json({
+      name: SKILL_NAME,
+      description: SERVICE_DESCRIPTION,
+      endpoint: "https://youbi.2-38.com/mcp",
+      transport: "streamable-http",
+      auth: "none",
+      readOnly: true,
+      extensions: [SKILLS_EXTENSION_ID],
+      skills: [
+        {
+          name: SKILL_NAME,
+          uri: SKILL_URI,
+          url: "https://youbi.2-38.com/skill.md",
+        },
+      ],
+      repository: "https://github.com/kandotrun/youbi",
+      tools: MCP_TOOLS.map((t) => t.name),
+    });
   });
 
   app.get("/v1/now", (c) => {

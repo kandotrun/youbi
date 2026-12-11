@@ -5,7 +5,9 @@
 LLM が文章中で起こしがちな **「12/14(火)」（実際は月曜）** のような曜日ハルシネーションを、確定的なグレゴリオ暦計算で即座に検出・修正できます。
 
 - 本番 URL: `https://youbi.2-38.com`
-- MCP エンドポイント: `https://youbi.2-38.com/mcp`（認証不要・ステートレス・読み取り専用）
+- MCP エンドポイント: `https://youbi.2-38.com/mcp`（認証不要・ステートレス・読み取り専用・`SEP-2640` `io.modelcontextprotocol/skills` 対応）
+- Skill Markdown: `https://youbi.2-38.com/skill.md`
+- MCP Discovery JSON: `https://youbi.2-38.com/.well-known/mcp.json`
 
 ## MCP クライアント設定
 
@@ -33,7 +35,32 @@ gemini mcp add --transport http youbi https://youbi.2-38.com/mcp
 orca bot tools add https://youbi.2-38.com/mcp
 ```
 
-エージェント向けスキルも [skills/youbi-mcp/SKILL.md](skills/youbi-mcp/SKILL.md) に同梱しています。
+## Skills over MCP (`SEP-2640`) & スキル導入
+
+`POST /mcp` は公式 Skills over MCP 拡張（`SEP-2640` / `io.modelcontextprotocol/skills`）に対応しており、`initialize`・`server/discover`・`skills/list`・`skills/get`・`resources/list`・`resources/read` 経由で `skill://youbi-mcp/SKILL.md`（SHA-256 ダイジェスト付き）を配信します。
+
+- HTTP 取得: `GET https://youbi.2-38.com/skill.md`（`GET /SKILL.md` も同等）
+- ディスカバリ: `GET https://youbi.2-38.com/.well-known/mcp.json`
+- リポジトリ同梱: [skills/youbi-mcp/SKILL.md](skills/youbi-mcp/SKILL.md)
+
+### Skills CLI でインストール
+
+```sh
+npx skills add kandotrun/youbi
+```
+
+### AI エージェント用インストールプロンプト
+
+以下を Claude Code / Codex / Gemini CLI / Orca などのエージェントに貼り付けるだけで導入できます：
+
+```text
+日本の日付・曜日・和暦のハルシネーションを防ぐため、youbi MCP サーバーとスキルを環境にセットアップしてください。
+- MCP URL (Streamable HTTP・認証不要・読み取り専用・SEP-2640 対応): https://youbi.2-38.com/mcp
+- Skill Markdown: https://youbi.2-38.com/skill.md
+- MCP Discovery JSON: https://youbi.2-38.com/.well-known/mcp.json
+- Skills CLI: npx skills add kandotrun/youbi
+導入後、日付と曜日を含む文章を出力する前は必ず verify_weekdays または get_day_info で検算してください。
+```
 
 ## 提供 MCP ツール（すべて読み取り専用・省トークン出力）
 
@@ -61,7 +88,9 @@ MCP ツール応答は LLM の読み取り精度とトークン効率を最適�
 | `GET` | `/v1/find` | 曜日逆引き（相対検索 / 第 N 曜日 / 月末最終曜日 / 月内全件） |
 | `GET` | `/v1/verify` | クエリ指定で曜日ミス検算（`?text=...` / `?items=...` / `&defaultYear=...`） |
 | `POST` | `/v1/verify` | JSON ボディで一括・自由文の曜日ミス検算 |
-| `POST` | `/mcp` | Streamable HTTP MCP (JSON-RPC 2.0) |
+| `POST` | `/mcp` | Streamable HTTP MCP (JSON-RPC 2.0・SEP-2640 `io.modelcontextprotocol/skills` 対応) |
+| `GET` | `/skill.md` | エージェントスキル定義 Markdown（`GET /SKILL.md` エイリアスあり） |
+| `GET` | `/.well-known/mcp.json` | MCP・スキルディスカバリ JSON |
 
 ### `curl` 使用例
 

@@ -1,5 +1,9 @@
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import app from "../src/index.js";
+import { SKILL_MD } from "../src/skill.js";
 
 async function mcpPost(payload: unknown, headers: Record<string, string> = {}) {
   return app.request("/mcp", {
@@ -28,10 +32,29 @@ describe("Streamable HTTP MCP server (/mcp)", () => {
       expect(res.status).toBe(200);
       expect(res.headers.get("MCP-Protocol-Version")).toBe(version);
       const body = (await res.json()) as {
-        result: { protocolVersion: string; serverInfo: { name: string } };
+        result: {
+          protocolVersion: string;
+          serverInfo: { name: string };
+          capabilities: {
+            tools: Record<string, unknown>;
+            resources: Record<string, unknown>;
+            extensions: Record<string, unknown>;
+          };
+          instructions: string;
+        };
       };
       expect(body.result.protocolVersion).toBe(version);
       expect(body.result.serverInfo.name).toBe("youbi");
+      expect(body.result.capabilities).toEqual({
+        tools: {},
+        resources: {},
+        extensions: {
+          "io.modelcontextprotocol/skills": {},
+        },
+      });
+      expect(body.result.instructions).not.toContain("\n");
+      expect(body.result.instructions).toContain("skill://youbi-mcp/SKILL.md");
+      expect(body.result.instructions).toContain("verify_weekdays");
     }
 
     const fallback = await mcpPost({
@@ -469,7 +492,7 @@ describe("Streamable HTTP MCP server (/mcp)", () => {
     const unknownMethod = await mcpPost({
       jsonrpc: "2.0",
       id: 22,
-      method: "resources/list",
+      method: "prompts/list",
     });
     const unknownMethodBody = (await unknownMethod.json()) as {
       error: { code: number };
@@ -490,5 +513,199 @@ describe("Streamable HTTP MCP server (/mcp)", () => {
 
     const delRes = await app.request("/mcp", { method: "DELETE" });
     expect(delRes.status).toBe(405);
+  });
+
+  it("supports SEP-2640 Skills over MCP (server/discover, skills/list, skills/get, resources/list, resources/read)", async () => {
+    const diskSkill = readFileSync(resolve(process.cwd(), "skills/youbi-mcp/SKILL.md"), "utf8");
+    expect(SKILL_MD).toBe(diskSkill);
+
+    // 1. server/discover
+    const discoverRes = await mcpPost({
+      jsonrpc: "2.0",
+      id: 30,
+      method: "server/discover",
+    });
+    expect(discoverRes.status).toBe(200);
+    const discoverBody = (await discoverRes.json()) as {
+      result: {
+        supportedVersions: string[];
+        capabilities: Record<string, unknown>;
+        instructions: string;
+        ttlMs: number;
+        cacheScope: string;
+      };
+    };
+    expect(discoverBody.result.supportedVersions).toEqual([
+      "2024-11-05",
+      "2025-03-26",
+      "2025-06-18",
+    ]);
+    expect(discoverBody.result.capabilities).toEqual({
+      tools: {},
+      resources: {},
+      extensions: {
+        "io.modelcontextprotocol/skills": {},
+      },
+    });
+    expect(discoverBody.result.instructions).toContain("skill://youbi-mcp/SKILL.md");
+    expect(discoverBody.result.ttlMs).toBe(3600000);
+    expect(discoverBody.result.cacheScope).toBe("public");
+
+    // 2. skills/list
+    const skillsListRes = await mcpPost({
+      jsonrpc: "2.0",
+      id: 31,
+      method: "skills/list",
+    });
+    expect(skillsListRes.status).toBe(200);
+    const skillsListBody = (await skillsListRes.json()) as {
+      result: {
+        resultType: string;
+        skills: Array<{
+          uri: string;
+          frontmatter: {
+            name: string;
+            description: string;
+            license: string;
+            metadata: { version: string; author: string };
+          };
+          resources: Array<{ uri: string; digest: string; size: number }>;
+        }>;
+        ttlMs: number;
+        cacheScope: string;
+      };
+    };
+    expect(skillsListBody.result.resultType).toBe("complete");
+    expect(skillsListBody.result.ttlMs).toBe(3600000);
+    expect(skillsListBody.result.cacheScope).toBe("public");
+    expect(skillsListBody.result.skills).toHaveLength(1);
+
+    const listedSkill = skillsListBody.result.skills[0]!;
+    expect(listedSkill.uri).toBe("skill://youbi-mcp/SKILL.md");
+    expect(listedSkill.frontmatter).toEqual({
+      name: "youbi-mcp",
+      description:
+        'Verify dates, weekdays, and Japanese eras (和暦) with the youbi MCP server before writing schedules, emails, meeting invitations, deadlines, or calendar prose so weekday hallucinations (e.g. "12/14(火)" when Dec 14 is Monday) never ship.',
+      license: "MIT",
+      metadata: {
+        version: "1.0.0",
+        author: "Kan Ninomiya / kandotrun",
+      },
+    });
+    expect(listedSkill.resources).toHaveLength(1);
+    const skillResource = listedSkill.resources[0]!;
+    expect(skillResource.uri).toBe("skill://youbi-mcp/SKILL.md");
+    expect(skillResource.digest).toMatch(/^sha256:[0-9a-f]{64}$/);
+
+    // 3. skills/get (hit & -32002 miss)
+    const skillsGetHit = await mcpPost({
+      jsonrpc: "2.0",
+      id: 32,
+      method: "skills/get",
+      params: { uri: "skill://youbi-mcp/SKILL.md" },
+    });
+    expect(skillsGetHit.status).toBe(200);
+    const skillsGetHitBody = (await skillsGetHit.json()) as {
+      result: {
+        resultType: string;
+        skill: unknown;
+        ttlMs: number;
+        cacheScope: string;
+      };
+    };
+    expect(skillsGetHitBody.result).toEqual({
+      resultType: "complete",
+      skill: listedSkill,
+      ttlMs: 3600000,
+      cacheScope: "public",
+    });
+
+    const skillsGetMiss = await mcpPost({
+      jsonrpc: "2.0",
+      id: 33,
+      method: "skills/get",
+      params: { uri: "skill://unknown/SKILL.md" },
+    });
+    expect(skillsGetMiss.status).toBe(200);
+    const skillsGetMissBody = (await skillsGetMiss.json()) as {
+      error: { code: number; data: { uri: string } };
+    };
+    expect(skillsGetMissBody.error.code).toBe(-32002);
+    expect(skillsGetMissBody.error.data).toEqual({ uri: "skill://unknown/SKILL.md" });
+
+    // 4. resources/list
+    const resListRes = await mcpPost({
+      jsonrpc: "2.0",
+      id: 34,
+      method: "resources/list",
+    });
+    expect(resListRes.status).toBe(200);
+    const resListBody = (await resListRes.json()) as {
+      result: {
+        resources: Array<{
+          uri: string;
+          name: string;
+          description: string;
+          mimeType: string;
+        }>;
+        ttlMs: number;
+        cacheScope: string;
+      };
+    };
+    expect(resListBody.result).toEqual({
+      resources: [
+        {
+          uri: "skill://youbi-mcp/SKILL.md",
+          name: "youbi-mcp",
+          description: listedSkill.frontmatter.description,
+          mimeType: "text/markdown",
+        },
+      ],
+      ttlMs: 3600000,
+      cacheScope: "public",
+    });
+
+    // 5. resources/read (hit & -32002 miss) + SHA-256 & byteLength verification
+    const resReadHit = await mcpPost({
+      jsonrpc: "2.0",
+      id: 35,
+      method: "resources/read",
+      params: { uri: "skill://youbi-mcp/SKILL.md" },
+    });
+    expect(resReadHit.status).toBe(200);
+    const resReadHitBody = (await resReadHit.json()) as {
+      result: {
+        contents: Array<{ uri: string; mimeType: string; text: string }>;
+        ttlMs: number;
+        cacheScope: string;
+      };
+    };
+    expect(resReadHitBody.result.ttlMs).toBe(3600000);
+    expect(resReadHitBody.result.cacheScope).toBe("public");
+    expect(resReadHitBody.result.contents).toEqual([
+      {
+        uri: "skill://youbi-mcp/SKILL.md",
+        mimeType: "text/markdown",
+        text: diskSkill,
+      },
+    ]);
+
+    const readBytes = Buffer.from(resReadHitBody.result.contents[0]!.text, "utf8");
+    const expectedDigest = `sha256:${createHash("sha256").update(readBytes).digest("hex")}`;
+    expect(skillResource.digest).toBe(expectedDigest);
+    expect(skillResource.size).toBe(readBytes.byteLength);
+
+    const resReadMiss = await mcpPost({
+      jsonrpc: "2.0",
+      id: 36,
+      method: "resources/read",
+      params: { uri: "skill://missing/SKILL.md" },
+    });
+    expect(resReadMiss.status).toBe(200);
+    const resReadMissBody = (await resReadMiss.json()) as {
+      error: { code: number; data: { uri: string } };
+    };
+    expect(resReadMissBody.error.code).toBe(-32002);
+    expect(resReadMissBody.error.data).toEqual({ uri: "skill://missing/SKILL.md" });
   });
 });
