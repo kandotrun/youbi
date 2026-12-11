@@ -226,11 +226,11 @@ export function renderDocsHtml(now: NowJstInfo): string {
           </tr>
         </thead>
         <tbody>
-          <tr><td><code>get_now_jst</code></td><td>現在の JST 日時・曜日・和暦・ISO 週番号を取得</td></tr>
-          <tr><td><code>get_day_info</code></td><td>指定日（<code>YYYY-MM-DD</code>）の曜日・和暦・土日判定・うるう年などを取得</td></tr>
+          <tr><td><code>get_now_jst</code></td><td>現在の JST 日時・曜日・土日判定・和暦を取得</td></tr>
+          <tr><td><code>get_day_info</code></td><td>指定日（<code>YYYY-MM-DD</code>）の曜日・和暦・ISO 週番号・土日/うるう年判定を取得</td></tr>
           <tr><td><code>verify_weekdays</code></td><td>自由文や日付リストから「12/14(火)」のような曜日ミスを検出して修正案を返却</td></tr>
-          <tr><td><code>get_month_calendar</code></td><td>指定年月の全日付・曜日一覧を取得</td></tr>
-          <tr><td><code>get_date_range</code></td><td>指定期間（最大366日）の全日付・曜日一覧を取得</td></tr>
+          <tr><td><code>get_month_calendar</code></td><td>指定年月の和暦と週別 <code>日付+曜日</code> カレンダーを省トークン形式で取得</td></tr>
+          <tr><td><code>get_date_range</code></td><td>指定期間（最大366日）の月別 <code>日付+曜日</code> 一覧を省トークン形式で取得</td></tr>
           <tr><td><code>find_weekday</code></td><td>次/前の◯曜日、第N◯曜日、月末最終◯曜日、月内の全◯曜日を逆引き</td></tr>
         </tbody>
       </table>

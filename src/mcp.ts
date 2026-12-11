@@ -7,6 +7,10 @@ import {
   getMonthCalendar,
   getNowJst,
   verifyCombined,
+  type DateRangeResult,
+  type DayInfo,
+  type FindWeekdayResult,
+  type MonthCalendar,
   type VerifyItemInput,
 } from "./calendar.js";
 
@@ -24,7 +28,7 @@ const SERVER_INFO = {
 };
 
 const SERVER_INSTRUCTIONS =
-  "Read-only Japanese weekday, Japanese era (和暦), calendar, reverse weekday lookup, and weekday verification tools. Use verify_weekdays or get_day_info before outputting dates with weekdays so you never hallucinate a weekday.";
+  "Read-only Japanese weekday, era (和暦), calendar, reverse lookup, and weekday verification tools. Verify dates/weekdays before outputting them.";
 
 interface JsonRpcRequest {
   jsonrpc: "2.0";
@@ -53,7 +57,6 @@ type JsonRpcResponse = JsonRpcSuccessResponse | JsonRpcErrorResponse;
 
 const READ_ONLY_ANNOTATIONS = {
   readOnlyHint: true,
-  destructiveHint: false,
   idempotentHint: true,
   openWorldHint: false,
 };
@@ -61,172 +64,89 @@ const READ_ONLY_ANNOTATIONS = {
 export const MCP_TOOLS = [
   {
     name: "get_now_jst",
-    title: "Get Current Date & Time in JST",
-    description:
-      "Get today's exact date, time, weekday (Japanese & English), ISO week, and Japanese era (和暦) in Asia/Tokyo (JST, UTC+9).",
+    description: "Current JST date, time, weekday, era.",
     inputSchema: {
       type: "object",
       properties: {},
-      additionalProperties: false,
     },
     annotations: READ_ONLY_ANNOTATIONS,
   },
   {
     name: "get_day_info",
-    title: "Get Day Info & Japanese Era",
-    description:
-      "Get exact weekday (日..土 / Sun..Sat), Japanese era (和暦: 明治〜令和), ISO week number, day of year, leap year flag, and weekend flag for a YYYY-MM-DD Gregorian date (defaults to today in JST).",
+    description: "Weekday, era (和暦), ISO week, flags.",
     inputSchema: {
       type: "object",
       properties: {
         date: {
           type: "string",
-          description: "ISO 8601 date in YYYY-MM-DD format (e.g. '2026-12-14'). Defaults to today in JST.",
+          description: "YYYY-MM-DD (default: today)",
         },
       },
-      additionalProperties: false,
     },
     annotations: READ_ONLY_ANNOTATIONS,
   },
   {
     name: "verify_weekdays",
-    title: "Verify Weekdays in Text or Items",
-    description:
-      "Verify date+weekday pairs or scan arbitrary Japanese/English text for wrong weekdays (e.g. '12/14(火)' -> '12/14(月)') and return exact corrections. Provide `text`, `items`, or both.",
+    description: "Verify weekdays in text or items (e.g. 12/14(火)).",
     inputSchema: {
       type: "object",
       properties: {
-        text: {
-          type: "string",
-          description:
-            "Free text containing date+parenthesized-weekday occurrences (e.g. '12/14(火)と12/27(日)に予定あり').",
-        },
+        text: { type: "string" },
         items: {
           type: "array",
-          description:
-            "Array of date+weekday strings (e.g. '2026-12-14(火)', '12/14(火)') or objects { date, expectedWeekday }.",
-          items: {
-            oneOf: [
-              { type: "string" },
-              {
-                type: "object",
-                properties: {
-                  date: { type: "string" },
-                  expectedWeekday: { type: "string" },
-                },
-                required: ["date", "expectedWeekday"],
-                additionalProperties: false,
-              },
-            ],
-          },
+          items: { oneOf: [{ type: "string" }, { type: "object" }] },
+          description: "str or {date,expectedWeekday}",
         },
-        default_year: {
-          type: "integer",
-          description:
-            "Fallback Gregorian year for dates without an explicit year (e.g. '12/14(火)'). Defaults to current JST year.",
-        },
+        default_year: { type: "integer" },
       },
-      additionalProperties: false,
     },
     annotations: READ_ONLY_ANNOTATIONS,
   },
   {
     name: "get_month_calendar",
-    title: "Get Month Calendar",
-    description:
-      "Return all dates, weekdays, weekend flags, and Japanese era info for every day in a given Gregorian year and month.",
+    description: "Month calendar (day+weekday) & era.",
     inputSchema: {
       type: "object",
       properties: {
-        year: {
-          type: "integer",
-          minimum: 1,
-          maximum: 9999,
-          description: "4-digit Gregorian year (e.g. 2026).",
-        },
-        month: {
-          type: "integer",
-          minimum: 1,
-          maximum: 12,
-          description: "Month number 1..12.",
-        },
+        year: { type: "integer" },
+        month: { type: "integer" },
       },
       required: ["year", "month"],
-      additionalProperties: false,
     },
     annotations: READ_ONLY_ANNOTATIONS,
   },
   {
     name: "get_date_range",
-    title: "Get Date Range",
-    description:
-      "Return all dates and weekdays between `from` and `to` inclusive (maximum 366 days).",
+    description: "Dates & weekdays for YYYY-MM-DD range (<=366d).",
     inputSchema: {
       type: "object",
       properties: {
-        from: {
-          type: "string",
-          description: "Start date in YYYY-MM-DD format.",
-        },
-        to: {
-          type: "string",
-          description: "End date in YYYY-MM-DD format (inclusive, max 366 days from `from`).",
-        },
+        from: { type: "string" },
+        to: { type: "string" },
       },
       required: ["from", "to"],
-      additionalProperties: false,
     },
     annotations: READ_ONLY_ANNOTATIONS,
   },
   {
     name: "find_weekday",
-    title: "Find Exact Date(s) by Weekday",
     description:
-      "Reverse-calculate exact date(s) from a weekday: next/prev occurrence from a date (`from` + `direction`), Nth or last weekday of a month (`year` + `month` + `nth`), or all occurrences in a month (`year` + `month`).",
+      "Find weekday date(s): relative (from,direction) or monthly (year,month,nth?).",
     inputSchema: {
       type: "object",
       properties: {
-        weekday: {
-          type: "string",
-          description:
-            "Target weekday in Japanese, English, or index (e.g. '火', '火曜日', 'Tue', 'Tuesday', '2').",
-        },
-        from: {
-          type: "string",
-          description: "Anchor date in YYYY-MM-DD format for relative next/prev lookup.",
-        },
-        direction: {
-          type: "string",
-          enum: ["next", "prev"],
-          description: "Direction for relative lookup ('next' or 'prev'). Defaults to 'next'.",
-        },
-        include_from: {
-          type: "boolean",
-          description: "Whether `from` itself can match when it is already the target weekday. Defaults to false.",
-        },
-        year: {
-          type: "integer",
-          minimum: 1,
-          maximum: 9999,
-          description: "Gregorian year for monthly lookup.",
-        },
-        month: {
-          type: "integer",
-          minimum: 1,
-          maximum: 12,
-          description: "Month 1..12 for monthly lookup.",
-        },
+        weekday: { type: "string", description: "日..土/Sun..Sat/0..6" },
+        from: { type: "string", description: "YYYY-MM-DD" },
+        direction: { type: "string", enum: ["next", "prev"] },
+        include_from: { type: "boolean" },
+        year: { type: "integer" },
+        month: { type: "integer" },
         nth: {
-          oneOf: [
-            { type: "integer", enum: [1, 2, 3, 4, 5, -1] },
-            { type: "string", enum: ["last"] },
-          ],
-          description:
-            "Optional occurrence index in the month: 1..5, -1, or 'last'. Omit to return all occurrences in the month.",
+          oneOf: [{ type: "integer" }, { type: "string" }],
+          description: "1..5,-1,last",
         },
       },
       required: ["weekday"],
-      additionalProperties: false,
     },
     annotations: READ_ONLY_ANNOTATIONS,
   },
@@ -255,17 +175,20 @@ function makeError(
   };
 }
 
-function makeToolSuccess(payload: unknown) {
+function makeToolText(text: string) {
   return {
     content: [
       {
         type: "text",
-        text: JSON.stringify(payload, null, 2),
+        text,
       },
     ],
-    structuredContent: payload,
     isError: false,
   };
+}
+
+function makeToolJson(payload: unknown) {
+  return makeToolText(JSON.stringify(payload));
 }
 
 function makeToolError(message: string, code = "INVALID_ARGUMENT") {
@@ -273,10 +196,129 @@ function makeToolError(message: string, code = "INVALID_ARGUMENT") {
     content: [
       {
         type: "text",
-        text: JSON.stringify({ error: message, code }, null, 2),
+        text: JSON.stringify({ error: message, code }),
       },
     ],
     isError: true,
+  };
+}
+
+export function formatMonthCalendarCompact(cal: MonthCalendar): string {
+  const ym = `${String(cal.year).padStart(4, "0")}-${String(cal.month).padStart(2, "0")}`;
+  const firstEra = cal.days[0]?.era?.label ?? null;
+  const lastEra = cal.days[cal.days.length - 1]?.era?.label ?? null;
+  let meta: string;
+  if (firstEra && lastEra) {
+    meta =
+      firstEra === lastEra
+        ? `${firstEra} / ${cal.daysInMonth}日`
+        : `${firstEra}→${lastEra} / ${cal.daysInMonth}日`;
+  } else if (lastEra) {
+    const startDay = cal.days.find((d) => d.era !== null)?.day;
+    meta =
+      startDay !== undefined
+        ? `${startDay}日〜${lastEra} / ${cal.daysInMonth}日`
+        : `${lastEra} / ${cal.daysInMonth}日`;
+  } else {
+    meta = `${cal.daysInMonth}日`;
+  }
+
+  const lines: string[] = [`${ym} (${meta})`];
+  let week: string[] = [];
+  let weekNum = 1;
+
+  for (const d of cal.days) {
+    if (d.weekdayIndex === 0 && week.length > 0) {
+      lines.push(`W${weekNum}: ${week.join(" ")}`);
+      week = [];
+      weekNum += 1;
+    }
+    week.push(`${d.day}${d.weekdayJa}`);
+  }
+  if (week.length > 0) {
+    lines.push(`W${weekNum}: ${week.join(" ")}`);
+  }
+
+  return lines.join("\n");
+}
+
+export function formatDateRangeCompact(range: DateRangeResult): string {
+  const lines: string[] = [`${range.from}..${range.to} (${range.count}日)`];
+
+  let currentYm = "";
+  let monthTokens: string[] = [];
+
+  const flushMonth = () => {
+    if (!currentYm || monthTokens.length === 0) return;
+    for (let i = 0; i < monthTokens.length; i += 7) {
+      const chunk = monthTokens.slice(i, i + 7).join(" ");
+      lines.push(i === 0 ? `${currentYm}: ${chunk}` : `  ${chunk}`);
+    }
+  };
+
+  for (const d of range.days) {
+    const ym = `${String(d.year).padStart(4, "0")}-${String(d.month).padStart(2, "0")}`;
+    if (ym !== currentYm) {
+      flushMonth();
+      currentYm = ym;
+      monthTokens = [];
+    }
+    monthTokens.push(`${d.day}${d.weekdayJa}`);
+  }
+  flushMonth();
+
+  return lines.join("\n");
+}
+
+function compactDaySummary(d: DayInfo) {
+  return {
+    date: d.date,
+    weekdayJa: d.weekdayJa,
+    weekdayShort: d.weekdayShort,
+    era: d.era?.label ?? null,
+  };
+}
+
+function formatFindWeekdayCompact(res: FindWeekdayResult) {
+  if (res.mode === "relative") {
+    return {
+      mode: res.mode,
+      found: res.found,
+      offsetDays: res.offsetDays,
+      result: compactDaySummary(res.result),
+    };
+  }
+  if (res.mode === "nth") {
+    if (!res.found || !res.result) {
+      return {
+        mode: res.mode,
+        found: false,
+        result: null,
+        message: res.message,
+      };
+    }
+    return {
+      mode: res.mode,
+      found: true,
+      result: compactDaySummary(res.result),
+    };
+  }
+  const first = res.results[0];
+  const last = res.results[res.results.length - 1];
+  const firstEra = first?.era?.label ?? null;
+  const lastEra = last?.era?.label ?? null;
+  const era =
+    firstEra && lastEra && firstEra !== lastEra
+      ? `${firstEra}→${lastEra}`
+      : (lastEra ?? firstEra);
+  return {
+    mode: res.mode,
+    found: res.found,
+    weekdayJa: res.query.weekday,
+    weekdayShort: first?.weekdayShort ?? null,
+    era,
+    count: res.count,
+    dates: res.results.map((d) => d.date),
   };
 }
 
@@ -297,18 +339,36 @@ function requireString(value: unknown, fieldName: string): string {
 function executeTool(name: string, args: Record<string, unknown>) {
   switch (name) {
     case "get_now_jst": {
-      return makeToolSuccess(getNowJst());
+      const now = getNowJst();
+      return makeToolJson({
+        jst: now.jst,
+        date: now.date,
+        weekdayJa: now.weekdayJa,
+        weekdayShort: now.weekdayShort,
+        isWeekend: now.isWeekend,
+        era: now.era?.label ?? null,
+      });
     }
 
     case "get_day_info": {
       const dateArg = args.date;
+      let info: DayInfo;
       if (dateArg === undefined || dateArg === null || dateArg === "") {
-        return makeToolSuccess(getDayInfo(getNowJst().date));
-      }
-      if (typeof dateArg !== "string") {
+        info = getDayInfo(getNowJst().date);
+      } else if (typeof dateArg !== "string") {
         throw new CalendarError('"date" must be a string in YYYY-MM-DD format.');
+      } else {
+        info = getDayInfo(dateArg);
       }
-      return makeToolSuccess(getDayInfo(dateArg));
+      return makeToolJson({
+        date: info.date,
+        weekdayJa: info.weekdayJa,
+        weekdayShort: info.weekdayShort,
+        isWeekend: info.isWeekend,
+        era: info.era?.label ?? null,
+        isoWeek: info.isoWeek,
+        isLeapYear: info.isLeapYear,
+      });
     }
 
     case "verify_weekdays": {
@@ -331,19 +391,41 @@ function executeTool(name: string, args: Record<string, unknown>) {
         items: items as readonly VerifyItemInput[] | undefined,
         defaultYear: defaultYearRaw,
       });
-      return makeToolSuccess(result);
+      const compact: Record<string, unknown> = {
+        allValid: result.allValid,
+        checkedCount: result.checkedCount,
+        invalidCount: result.invalidCount,
+        results: result.results.map((r) => {
+          const entry: Record<string, unknown> = {
+            match: r.match,
+            date: r.date,
+            expected: r.expectedWeekday,
+            actual: r.actualWeekdayJa,
+            valid: r.valid,
+            corrected: r.corrected,
+          };
+          if (r.error !== undefined) {
+            entry.error = r.error;
+          }
+          return entry;
+        }),
+      };
+      if (result.correctedText !== undefined && !result.allValid) {
+        compact.correctedText = result.correctedText;
+      }
+      return makeToolJson(compact);
     }
 
     case "get_month_calendar": {
       const year = requireInt(args.year, "year");
       const month = requireInt(args.month, "month");
-      return makeToolSuccess(getMonthCalendar(year, month));
+      return makeToolText(formatMonthCalendarCompact(getMonthCalendar(year, month)));
     }
 
     case "get_date_range": {
       const from = requireString(args.from, "from");
       const to = requireString(args.to, "to");
-      return makeToolSuccess(getDateRange(from, to));
+      return makeToolText(formatDateRangeCompact(getDateRange(from, to)));
     }
 
     case "find_weekday": {
@@ -367,10 +449,14 @@ function executeTool(name: string, args: Record<string, unknown>) {
         const nthRaw = args.nth;
 
         if (nthRaw === undefined) {
-          return makeToolSuccess(findWeekday({ weekday, year, month }));
+          return makeToolJson(
+            formatFindWeekdayCompact(findWeekday({ weekday, year, month })),
+          );
         }
         if (nthRaw === "last" || (typeof nthRaw === "number" && Number.isInteger(nthRaw))) {
-          return makeToolSuccess(findWeekday({ weekday, year, month, nth: nthRaw }));
+          return makeToolJson(
+            formatFindWeekdayCompact(findWeekday({ weekday, year, month, nth: nthRaw })),
+          );
         }
         throw new CalendarError('"nth" must be an integer (1..5, -1) or "last".');
       }
@@ -386,13 +472,15 @@ function executeTool(name: string, args: Record<string, unknown>) {
         throw new CalendarError('"include_from" must be a boolean.');
       }
 
-      return makeToolSuccess(
-        findWeekday({
-          weekday,
-          from,
-          direction: directionRaw,
-          includeFrom: includeFromRaw,
-        }),
+      return makeToolJson(
+        formatFindWeekdayCompact(
+          findWeekday({
+            weekday,
+            from,
+            direction: directionRaw,
+            includeFrom: includeFromRaw,
+          }),
+        ),
       );
     }
 

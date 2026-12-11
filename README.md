@@ -35,15 +35,17 @@ orca bot tools add https://youbi.2-38.com/mcp
 
 エージェント向けスキルも [skills/youbi-mcp/SKILL.md](skills/youbi-mcp/SKILL.md) に同梱しています。
 
-## 提供 MCP ツール（すべて読み取り専用）
+## 提供 MCP ツール（すべて読み取り専用・省トークン出力）
+
+MCP ツール応答は LLM の読み取り精度とトークン効率を最適化するため、`structuredContent` の重複を省き、コンパクトなテキスト（週別/月別の `日付+曜日` 表記）または最小化 JSON で返却します（REST `/v1/*` API は完全な JSON スキーマを維持）。
 
 | ツール名 | 概要 |
 | --- | --- |
-| `get_now_jst` | 現在の JST (`Asia/Tokyo`) 日時・曜日・和暦・ISO 週番号を取得 |
-| `get_day_info` | 指定日 (`YYYY-MM-DD`) の曜日・和暦・土日判定・うるう年・年間通算日を取得 |
+| `get_now_jst` | 現在の JST (`Asia/Tokyo`) 日時・曜日・土日判定・和暦を最小化 JSON で取得 |
+| `get_day_info` | 指定日 (`YYYY-MM-DD`) の曜日・和暦・ISO 週番号・土日/うるう年判定を取得 |
 | `verify_weekdays` | 日付＋曜日リストや自由文から曜日ミス（例: `12/14(火)` → `12/14(月)`）を検出・修正 |
-| `get_month_calendar` | 指定年月の全日付と曜日一覧を取得 |
-| `get_date_range` | 指定期間（最大 366 日）の全日付と曜日一覧を取得 |
+| `get_month_calendar` | 指定年月の和暦と週別 `日付+曜日`（例: `W1: 1火 2水 3木 4金 5土`）を取得 |
+| `get_date_range` | 指定期間（最大 366 日）の月別 `日付+曜日` 一覧をコンパクトテキストで取得 |
 | `find_weekday` | 次/前の◯曜日、第 N ◯曜日、月末最終◯曜日、月内の全◯曜日を逆引き |
 
 ## REST API エンドポイント
